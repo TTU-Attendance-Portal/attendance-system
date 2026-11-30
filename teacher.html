@@ -91,7 +91,6 @@
         .mode-daily { background: #e0f2fe; color: #0369a1; }
         .mode-semester { background: #fef3c7; color: #92400e; }
 
-        /* Pulse green dot indicating active live feed */
         .live-dot { width: 8px; height: 8px; background: #10b981; border-radius: 50%; display: inline-block; margin-right: 6px; box-shadow: 0 0 0 rgba(16, 185, 129, 0.4); animation: pulse 1.5s infinite; }
         @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); } 70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); } 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); } }
     </style>
@@ -204,14 +203,12 @@
         import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
         const supabase = createClient('https://tnscsgqogoqrwdohytki.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRuc2NzZ3FvZ29xcndkb2h5dGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2MTcwMjQsImV4cCI6MjA5NTE5MzAyNH0.Xy-QKWBrYXIMP7M_lBmW4SnUxlBpnbm_Poatd8W5Ph4');
 
-        // Immediately render icons on load
         lucide.createIcons();
 
         let allSavedClasses = [];
         let currentMode = 'daily';
         let countdownTimer = null;
 
-        // Password Show/Hide toggle
         window.togglePassView = () => {
             const passInput = document.getElementById('adminPass');
             const icon = document.getElementById('passEyeIcon');
@@ -307,8 +304,16 @@
             if (match) {
                 document.getElementById('classNameInput').value = match.name;
                 document.getElementById('lecturerNameInput').value = match.lecturer_name || "";
-                if (match.expires_at && new Date(match.expires_at) > new Date()) {
-                    startCountdownDisplay(match.expires_at);
+                
+                // If there's an active session open in database, resume countdown
+                if (match.session_status === 'OPEN' && match.expires_at) {
+                    const remainingSec = Math.max(0, Math.floor((new Date(match.expires_at) - new Date()) / 1000));
+                    if (remainingSec > 0) {
+                        startCountdownDisplay(remainingSec);
+                    } else {
+                        document.getElementById('sessionTimer').style.display = 'none';
+                        document.getElementById('stopBtn').style.display = 'none';
+                    }
                 } else {
                     document.getElementById('sessionTimer').style.display = 'none';
                     document.getElementById('stopBtn').style.display = 'none';
@@ -339,8 +344,9 @@
             
             if (match) {
                 document.getElementById('lecturerNameInput').value = match.lecturer_name || "";
-                if (match.expires_at && new Date(match.expires_at) > new Date()) {
-                    startCountdownDisplay(match.expires_at);
+                if (match.session_status === 'OPEN' && match.expires_at) {
+                    const remainingSec = Math.max(0, Math.floor((new Date(match.expires_at) - new Date()) / 1000));
+                    if (remainingSec > 0) startCountdownDisplay(remainingSec);
                 }
             }
             refresh();
@@ -364,7 +370,6 @@
             refresh();
         };
 
-        // LOAD ATTENDANCE RECORDS
         window.refresh = async () => {
             const l = document.getElementById('levelInput').value;
             const d = document.getElementById('deptInput').value;
@@ -374,7 +379,6 @@
 
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             
-            // QR Code
             const studentUrl = `https://ttu-attendance-portal.github.io/attendance-system/?class=${cid}`;
             document.getElementById('qrImage').src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(studentUrl)}`;
 
@@ -428,7 +432,7 @@
             lucide.createIcons();
         };
 
-        // GPS SYNC
+        // START/OPEN SESSION VIA SERVER-AUTHORITATIVE RPC
         window.updateRoomGPS = () => {
             const l = document.getElementById('levelInput').value.trim();
             const d = document.getElementById('deptInput').value.trim();
@@ -437,7 +441,7 @@
             const lec = document.getElementById('lecturerNameInput').value.trim();
             const durationMins = parseInt(document.getElementById('durationInput').value) || 10;
 
-            if(!c || !lec) return alert("Fill course and lecturer details!");
+            if (!c || !lec) return alert("Fill course and lecturer details!");
 
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             const btn = document.getElementById('gpsBtn'); 
@@ -445,31 +449,30 @@
             btn.disabled = true;
 
             navigator.geolocation.getCurrentPosition(async (p) => {
-                const expiresAt = new Date(Date.now() + durationMins * 60 * 1000).toISOString();
-
-                const { error } = await supabase.from('classes').upsert({ 
-                    id: cid, 
-                    name: c, 
-                    department: d, 
-                    level: l, 
-                    section: s, 
-                    lecturer_name: lec, 
-                    lat: p.coords.latitude, 
-                    lng: p.coords.longitude,
-                    expires_at: expiresAt 
+                // Call atomic server function to create session and calculate exact server time
+                const { data: res, error } = await supabase.rpc('open_attendance_session', {
+                    p_class_id: cid,
+                    p_name: c,
+                    p_department: d,
+                    p_level: l,
+                    p_section: s,
+                    p_lecturer_name: lec,
+                    p_lat: p.coords.latitude,
+                    p_lng: p.coords.longitude,
+                    p_duration_minutes: durationMins
                 });
 
-                if (error) {
-                    alert("Database Error: " + error.message);
+                if (error || !res.success) {
+                    alert("Database Error: " + (error ? error.message : res.message));
                     btn.innerHTML = '<i data-lucide="map-pin"></i> Sync Room GPS & Open';
                     btn.disabled = false;
                     lucide.createIcons();
                     return;
                 }
 
-                startCountdownDisplay(expiresAt);
-                alert(`Room GPS Updated for Section ${s}! Session open for ${durationMins} minutes.`); 
-                if(window.innerWidth < 1024) toggleSidebar(); 
+                startCountdownDisplay(durationMins * 60);
+                alert(`Room GPS Synced! Attendance is OPEN for exactly ${durationMins} minutes.`); 
+                if (window.innerWidth < 1024) toggleSidebar(); 
                 await loadAllClassesFromDB(); 
                 btn.innerHTML = '<i data-lucide="map-pin"></i> Sync Room GPS & Open'; 
                 btn.disabled = false;
@@ -482,7 +485,7 @@
             }, { enableHighAccuracy: false, timeout: 10000 });
         };
 
-        function startCountdownDisplay(expiresAtStr) {
+        function startCountdownDisplay(remainingSeconds) {
             const timerBox = document.getElementById('sessionTimer');
             const timeLeftSpan = document.getElementById('timeLeft');
             const stopBtn = document.getElementById('stopBtn');
@@ -491,20 +494,25 @@
             stopBtn.style.display = 'flex';
 
             clearInterval(countdownTimer);
-            countdownTimer = setInterval(() => {
-                const diff = new Date(expiresAtStr).getTime() - Date.now();
-                if (diff <= 0) {
+            let sec = remainingSeconds;
+
+            function tick() {
+                if (sec <= 0) {
                     clearInterval(countdownTimer);
                     timeLeftSpan.innerText = "EXPIRED";
                     stopBtn.style.display = 'none';
                     return;
                 }
-                const m = Math.floor(diff / 60000);
-                const s = Math.floor((diff % 60000) / 1000);
+                const m = Math.floor(sec / 60);
+                const s = sec % 60;
                 timeLeftSpan.innerText = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-            }, 1000);
+                sec--;
+            }
+            tick();
+            countdownTimer = setInterval(tick, 1000);
         }
 
+        // IMMEDIATE MANUAL CLOSE VIA DATABASE RPC
         window.endAttendanceEarly = async () => {
             const l = document.getElementById('levelInput').value.trim();
             const d = document.getElementById('deptInput').value.trim();
@@ -514,11 +522,14 @@
             
             if (!confirm(`Are you sure you want to close attendance for Section ${s} now?`)) return;
 
-            await supabase.from('classes').update({ expires_at: new Date().toISOString() }).eq('id', cid);
+            const { data: res, error } = await supabase.rpc('close_attendance_session', { p_class_id: cid });
+            if (error) return alert("Error closing session: " + error.message);
+
             clearInterval(countdownTimer);
             document.getElementById('sessionTimer').style.display = 'none';
             document.getElementById('stopBtn').style.display = 'none';
-            alert(`Attendance closed for Section ${s}.`);
+            alert(`Attendance successfully closed for Section ${s}. All scanning is now blocked.`);
+            await loadAllClassesFromDB();
         };
 
         window.downloadCSV = () => {
@@ -536,27 +547,20 @@
             ln.download = `TTU_${c}_Sec${s}_${currentMode}.csv`; ln.click();
         };
 
-        // 1. DEDICATED SUPABASE REALTIME WEBSOCKET (Instant trigger)
-        supabase.channel('custom-attendance-channel')
-            .on(
-                'postgres_changes',
-                { event: 'INSERT', schema: 'public', table: 'attendance' },
-                () => {
-                    if (currentMode === 'daily') refresh();
-                }
-            )
-            .subscribe((status) => {
-                console.log("Realtime Live Connection Status:", status);
-            });
+        // Real-time live attendance feed
+        supabase.channel('attendance-live-channel')
+            .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'attendance' }, () => {
+                if (currentMode === 'daily') refresh();
+            })
+            .subscribe();
 
-        // 2. AUTOMATIC 2-SECOND LIVE SYNC (Guarantees immediate appearance even if WebSocket lags)
+        // 3-second background polling fallback
         setInterval(() => {
             const adminOpen = document.getElementById('adminWrapper').style.display === 'block';
-            const courseInput = document.getElementById('classNameInput').value.trim();
-            if (adminOpen && currentMode === 'daily' && courseInput) {
+            if (adminOpen && currentMode === 'daily') {
                 refresh();
             }
-        }, 2000);
+        }, 3000);
     </script>
 </body>
 </html>
