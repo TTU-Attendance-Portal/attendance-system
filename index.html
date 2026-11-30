@@ -39,6 +39,12 @@
         .error { background: #fef2f2; color: #dc2626; }
         .success { background: #f0fdf4; color: #16a34a; }
         .footer { padding: 1.5rem; text-align: center; font-size: 0.7rem; color: #94a3b8; line-height: 1.5; }
+
+        /* Verified Pass Styling */
+        .verified-box { background: #f0fdf4; border: 2px solid #16a34a; border-radius: 1.2rem; padding: 1.5rem; margin-top: 1rem; text-align: left; }
+        .verified-box h3 { margin: 0 0 0.5rem 0; color: #16a34a; font-size: 1.1rem; }
+        .verified-row { font-size: 0.85rem; margin-bottom: 0.4rem; color: #334155; }
+        .verified-row strong { color: #0f172a; }
     </style>
 </head>
 <body>
@@ -79,7 +85,6 @@
     // INDEX NUMBER AUTO-FORMATTING & VALIDATION
     const indexInput = document.getElementById('index');
     const indexError = document.getElementById('index-error');
-    // Strictly requires: 2 Letters / 3 Letters / 2 Numbers / exactly 3 Numbers
     const indexPattern = /^[A-Z]{2}\/[A-Z]{3}\/\d{2}\/\d{3}$/;
 
     indexInput.addEventListener('input', function (e) {
@@ -104,7 +109,6 @@
                 if (formatted.length === 6) formatted += '/';
                 if (/[0-9]/.test(char)) formatted += char;
             } else if (count < 10) {
-                // Last part: exactly 3 figures
                 if (formatted.length === 9) formatted += '/';
                 if (/[0-9]/.test(char)) formatted += char;
             }
@@ -149,22 +153,63 @@
     const classId = params.get('class') || 'none';
     const today = new Date().toISOString().split('T')[0];
 
-    // 1. UNIQUE DEVICE TOKEN (NO CANVASHASH COLLISIONS - Each phone gets its own unique persistent UUID)
+    // --- 1. DUAL-LAYER PERSISTENT DEVICE TOKEN (Cookie + LocalStorage) ---
+    function getCookie(name) {
+        const matches = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([\.$?*|{}\(\)\[\]\\\/\+^])/g, '\\$1') + '=([^;]*)'));
+        return matches ? decodeURIComponent(matches[1]) : undefined;
+    }
+
+    function setCookie(name, val, days = 30) {
+        const d = new Date();
+        d.setTime(d.getTime() + (days * 24 * 60 * 60 * 1000));
+        document.cookie = `${name}=${encodeURIComponent(val)};expires=${d.toUTCString()};path=/;SameSite=Lax`;
+    }
+
     function getDeviceToken() {
-        let token = localStorage.getItem('ttu_student_device_id');
+        let token = localStorage.getItem('ttu_student_device_id') || getCookie('ttu_student_device_id');
         if (!token) {
             token = 'DEV_' + (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36));
-            localStorage.setItem('ttu_student_device_id', token);
         }
+        // Save in both places so in-app scanners don't lose it
+        localStorage.setItem('ttu_student_device_id', token);
+        setCookie('ttu_student_device_id', token);
         return token;
     }
     const deviceId = getDeviceToken();
+
+    // --- 2. INSTANT LOCAL ATTENDANCE PASS (Prevents form from opening if already marked) ---
+    function renderVerifiedPass(studentName, indexNum, timeStr = "Today") {
+        document.getElementById('main-content').innerHTML = `
+            <h2>✅ Attendance Confirmed</h2>
+            <p style="margin-bottom: 1rem; color: #16a34a;">You have already signed in for this session.</p>
+            <div class="verified-box">
+                <h3>Official Pass</h3>
+                <div class="verified-row"><strong>Name:</strong> ${studentName}</div>
+                <div class="verified-row"><strong>Index:</strong> ${indexNum}</div>
+                <div class="verified-row"><strong>Status:</strong> Present (GPS Verified)</div>
+                <div class="verified-row"><strong>Time:</strong> ${timeStr}</div>
+            </div>
+            <p style="font-size: 0.75rem; color: #94a3b8; margin-top: 1.5rem;">
+                🔒 This device is locked for this class session. Proxy attendance is strictly prohibited.
+            </p>
+        `;
+    }
+
+    // Check if phone has local lock saved
+    const localLockKey = `locked_${classId}_${today}`;
+    const savedPass = localStorage.getItem(localLockKey) || getCookie(localLockKey);
+    if (savedPass) {
+        try {
+            const parsed = JSON.parse(savedPass);
+            renderVerifiedPass(parsed.student, parsed.index, parsed.time);
+        } catch(e) {}
+    }
 
     async function init() {
         if (classId === 'none') {
             document.getElementById('main-content').innerHTML = `
                 <h2>❌ Invalid Link</h2>
-                <p>No class was specified. Please scan the official lecturer QR code.</p>
+                <p>No class specified. Please scan the official lecturer QR code.</p>
             `;
             return;
         }
@@ -177,7 +222,7 @@
 
         document.getElementById('class-title').innerText = data.name || "Attendance Sign-in";
         
-        // 2. CHECK EXPIRATION WITH 90-SECOND SAFETY BUFFER (Absorbs slight clock differences between phones)
+        // Expiration check with 90-second buffer
         if (data.expires_at) {
             const expirationWithBuffer = new Date(new Date(data.expires_at).getTime() + 90000);
             if (new Date() > expirationWithBuffer) {
@@ -189,18 +234,23 @@
             }
         }
 
-        // 3. CHECK IF THIS SPECIFIC DEVICE ALREADY RECORDED ATTENDANCE TODAY
+        // DATABASE LOCK: Check if this physical device has already signed in for this class today
         const { data: lock } = await supabase.from('attendance')
-            .select('id, student')
+            .select('student, index_number, created_at')
             .eq('device_id', deviceId)
             .eq('class_id', classId)
             .gte('created_at', today + 'T00:00:00Z');
 
         if (lock && lock.length > 0) {
-            document.getElementById('main-content').innerHTML = `
-                <h2>✅ Verified</h2>
-                <p>Attendance already recorded today for: <b>${lock[0].student}</b></p>
-            `;
+            const record = lock[0];
+            const time = new Date(record.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            
+            // Re-save local lock
+            const lockPayload = JSON.stringify({ student: record.student, index: record.index_number, time });
+            localStorage.setItem(localLockKey, lockPayload);
+            setCookie(localLockKey, lockPayload);
+
+            renderVerifiedPass(record.student, record.index_number, time);
             return;
         }
     }
@@ -214,22 +264,10 @@
         sLat = pos.coords.latitude; 
         sLng = pos.coords.longitude;
 
-        if (classId === 'none') {
-            if (status) { status.innerText = "❌ Please scan the QR code to sign in."; status.className = "error"; }
-            if (btn) btn.innerText = "Invalid Link";
-            return;
-        }
+        if (classId === 'none') return;
 
-        const { data: loc, error } = await supabase.from('classes').select('*').eq('id', classId).single();
-        
-        if (error || !loc) {
-            if (status) { status.innerText = "❌ Class not found in database."; status.className = "error"; }
-            if (btn) btn.innerText = "Class Not Found";
-            return;
-        }
-
-        // If lecturer hasn't clicked "Sync Room GPS" yet
-        if (!loc.lat || !loc.lng) {
+        const { data: loc } = await supabase.from('classes').select('lat, lng').eq('id', classId).single();
+        if (!loc?.lat || !loc?.lng) {
             if (status) { status.innerText = "⚠️ Lecturer has not set Room GPS yet!"; status.className = "error"; }
             if (btn) { btn.disabled = true; btn.innerText = "Awaiting Room GPS..."; }
             return;
@@ -237,7 +275,7 @@
 
         const dist = getDist(sLat, sLng, loc.lat, loc.lng);
         if (status && btn) {
-            if (dist <= 0.1) { // 100m
+            if (dist <= 0.1) { // 100 meters
                 status.innerText = "📍 Location Verified"; 
                 status.className = "success";
                 btn.disabled = false; 
@@ -251,16 +289,9 @@
         }
     }, (err) => {
         if (!status || !btn) return;
-        if (err.code === 1) {
-            status.innerText = "❌ Location permission denied. Please allow GPS access in your browser settings.";
-        } else if (err.code === 2) {
-            status.innerText = "❌ Position unavailable. Ensure your device's Location is ON.";
-        } else {
-            status.innerText = "❌ GPS request timed out. Please try again.";
-        }
+        status.innerText = "❌ Please allow GPS access in your browser settings.";
         status.className = "error";
         btn.disabled = true;
-        btn.innerText = "GPS Error";
     }, { enableHighAccuracy: true, timeout: 15000 });
 
     function getDist(la1, lo1, la2, lo2) {
@@ -269,13 +300,13 @@
         return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
 
+    // --- 3. SECURE ATTENDANCE SUBMISSION ---
     window.submitAttendance = async () => {
         const name = document.getElementById('name').value.trim();
         const index = document.getElementById('index').value.trim();
 
-        if(!name) return alert("Please enter your full name.");
+        if (!name) return alert("Please enter your full name.");
         
-        // Strict verification: Reject if index format is incorrect
         const indexPattern = /^[A-Z]{2}\/[A-Z]{3}\/\d{2}\/\d{3}$/;
         if (!indexPattern.test(index)) {
             document.getElementById('index').classList.add('invalid');
@@ -285,9 +316,9 @@
         }
 
         btn.disabled = true;
-        btn.innerText = "Submitting...";
+        btn.innerText = "Verifying & Submitting...";
 
-        // 1. Re-check expiration before inserting (with 90-second buffer)
+        // Check 1: Expiration check with buffer
         const { data: classCheck } = await supabase.from('classes').select('expires_at').eq('id', classId).single();
         if (classCheck?.expires_at) {
             const expirationWithBuffer = new Date(new Date(classCheck.expires_at).getTime() + 90000);
@@ -300,7 +331,20 @@
             }
         }
 
-        // 2. Prevent duplicate Index Numbers for today
+        // Check 2: STRICT DEVICE LOCK CHECK (Stops Gideon from signing in for a friend)
+        const { data: deviceCheck } = await supabase.from('attendance')
+            .select('student')
+            .eq('device_id', deviceId)
+            .eq('class_id', classId)
+            .gte('created_at', today + 'T00:00:00Z');
+
+        if (deviceCheck && deviceCheck.length > 0) {
+            btn.disabled = false;
+            btn.innerText = "Confirm Attendance";
+            return alert(`❌ PROXY ATTENDANCE BLOCKED!\n\nThis phone has already been used to record attendance for ${deviceCheck[0].student} today. You cannot use this device to sign in for another student.`);
+        }
+
+        // Check 3: STRICT INDEX NUMBER CHECK
         const { data: checkIndex } = await supabase.from('attendance')
             .select('id')
             .eq('index_number', index)
@@ -313,7 +357,7 @@
             return alert("This Index Number has already been signed in today!");
         }
 
-        // 3. Save attendance record
+        // Step 4: INSERT ATTENDANCE
         const { error } = await supabase.from('attendance').insert([{ 
             student: name, 
             index_number: index, 
@@ -324,14 +368,18 @@
         }]);
 
         if (error) {
-            alert("Error submitting: " + error.message);
+            alert("Error submitting attendance: " + error.message);
             btn.disabled = false;
             btn.innerText = "Confirm Attendance";
         } else {
-            document.getElementById('main-content').innerHTML = `
-                <h2>✅ Success</h2>
-                <p>Attendance secured for <b>${name}</b> (${index}).</p>
-            `;
+            const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+            // Lock this device locally in both Storage & Cookie
+            const lockPayload = JSON.stringify({ student: name, index, time: timeNow });
+            localStorage.setItem(localLockKey, lockPayload);
+            setCookie(localLockKey, lockPayload);
+
+            renderVerifiedPass(name, index, timeNow);
         }
     };
 </script>
