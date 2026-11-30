@@ -36,7 +36,6 @@
         .login-screen { display: flex; justify-content: center; align-items: center; height: 100dvh; background: linear-gradient(135deg, var(--ttu-blue) 0%, #001a35 100%); position: fixed; width: 100%; top: 0; left: 0; z-index: 9999; }
         .login-card { background: white; padding: 3rem 2rem; border-radius: 2rem; width: 85%; max-width: 350px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5); }
         
-        /* Direct SVG Eye Icon Wrapper */
         .pass-wrapper { position: relative; display: flex; align-items: center; margin-top: 15px; }
         .pass-toggle { position: absolute; right: 14px; cursor: pointer; color: #64748b; display: flex; align-items: center; justify-content: center; padding: 4px; border-radius: 6px; }
         .pass-toggle:hover { color: var(--ttu-blue); background: #f1f5f9; }
@@ -116,7 +115,6 @@
                     onkeydown="if(event.key === 'Enter') verifyAdmin();"
                 >
                 <span class="pass-toggle" id="passToggleBtn" onclick="togglePassView()" title="Show/Hide Password">
-                    <!-- Direct SVG Eye: 100% Guaranteed to render immediately -->
                     <svg id="eyeIconSvg" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path>
                         <circle cx="12" cy="12" r="3"></circle>
@@ -170,7 +168,7 @@
 
             <div id="sessionTimer">⏳ Closes in: <span id="timeLeft">00:00</span></div>
 
-            <!-- QR CODE (Always Generated & Displayed) -->
+            <!-- QR CODE -->
             <img id="qrImage" alt="QR Code">
             
             <button class="btn btn-blue" id="gpsBtn" onclick="updateRoomGPS()"><i data-lucide="map-pin"></i> Sync Room GPS & Open</button>
@@ -215,7 +213,6 @@
 
     <!-- 3. JAVASCRIPT LOGIC -->
     <script>
-        // Standalone Eye Icon Toggle (Always works instantly without depending on CDN)
         function togglePassView() {
             const passInput = document.getElementById('adminPass');
             const eyeSvg = document.getElementById('eyeIconSvg');
@@ -257,7 +254,6 @@
             if (window.lucide) lucide.createIcons();
         };
 
-        // Instant Unlock Function
         window.verifyAdmin = () => {
             const pass = document.getElementById('adminPass').value.trim();
             if (pass === "TTUattendance@50") {
@@ -275,31 +271,51 @@
         document.getElementById('dateFilter').value = todayStr;
 
         window.contextChanged = () => { 
+            // Reset fields on level or department change
+            document.getElementById('classNameInput').value = "";
+            document.getElementById('lecturerNameInput').value = "";
+            activeSessionId = null;
+            clearInterval(countdownTimer);
+            document.getElementById('sessionTimer').style.display = 'none';
+            document.getElementById('stopBtn').style.display = 'none';
+
             updateHistoryList(); 
-            autoLoadCurrentSection();
+            autoLoadCurrentSection(); 
             switchMode('daily'); 
         };
 
         window.sectionChanged = () => {
-            updateHistoryList();
-            autoLoadCurrentSection();
-            refresh();
+            // Reset fields on section change
+            document.getElementById('classNameInput').value = "";
+            document.getElementById('lecturerNameInput').value = "";
+            activeSessionId = null;
+            clearInterval(countdownTimer);
+            document.getElementById('sessionTimer').style.display = 'none';
+            document.getElementById('stopBtn').style.display = 'none';
+
+            updateHistoryList(); 
+            autoLoadCurrentSection(); 
+            refresh(); 
         };
 
-        async function loadAllClassesFromDB() {
+        // LOAD CLASSES WITHOUT OVERWRITING THE CURRENT ACTIVE COURSE
+        async function loadAllClassesFromDB(keepCourseName = null) {
             const { data } = await supabase.from('classes').select('*').order('name');
             if (data) { 
                 allSavedClasses = data; 
-                updateHistoryList(); 
-                autoLoadCurrentSection();
+                const targetCourse = keepCourseName || document.getElementById('classNameInput').value.trim();
+                updateHistoryList(targetCourse); 
+                autoLoadCurrentSection(targetCourse); 
                 refresh(); 
             }
         }
 
-        window.updateHistoryList = () => {
+        // Populates history and keeps the current course highlighted
+        window.updateHistoryList = (targetCourse = null) => {
             const level = document.getElementById('levelInput').value.trim();
             const dept = document.getElementById('deptInput').value.trim();
             const section = document.getElementById('sectionInput').value.trim();
+            const currentSelected = (targetCourse || document.getElementById('classNameInput').value).trim().toLowerCase();
 
             const matches = allSavedClasses.filter(c => 
                 String(c.level).trim() === level && 
@@ -314,6 +330,9 @@
                     const o = document.createElement('option'); 
                     o.value = c.name; 
                     o.innerText = c.name; 
+                    if (currentSelected && c.name.toLowerCase() === currentSelected) {
+                        o.selected = true;
+                    }
                     sel.appendChild(o); 
                 });
             } else {
@@ -321,28 +340,51 @@
             }
         };
 
-        window.autoLoadCurrentSection = () => {
+        // FIXED: NEVER OVERWRITES THE USER'S CURRENT COURSE
+        window.autoLoadCurrentSection = (targetCourse = null) => {
             const level = document.getElementById('levelInput').value.trim();
             const dept = document.getElementById('deptInput').value.trim();
             const section = document.getElementById('sectionInput').value.trim();
+            const currentTyped = (targetCourse || document.getElementById('classNameInput').value).trim();
 
-            const match = allSavedClasses.find(c => 
+            const sectionClasses = allSavedClasses.filter(c => 
                 String(c.level).trim() === level && 
                 String(c.department).trim().toLowerCase() === dept.toLowerCase() && 
                 String(c.section).trim().toUpperCase() === section.toUpperCase()
             );
+
+            if (sectionClasses.length === 0) {
+                document.getElementById('classNameInput').value = "";
+                document.getElementById('lecturerNameInput').value = "";
+                activeSessionId = null;
+                clearInterval(countdownTimer);
+                document.getElementById('sessionTimer').style.display = 'none';
+                document.getElementById('stopBtn').style.display = 'none';
+                return;
+            }
+
+            let match = null;
+
+            // 1. If a course is already selected/typed, LOCK ONTO IT!
+            if (currentTyped) {
+                match = sectionClasses.find(c => c.name.toLowerCase() === currentTyped.toLowerCase());
+            }
+
+            // 2. If nothing selected, check if a class has an active OPEN session
+            if (!match) {
+                match = sectionClasses.find(c => c.session_status === 'OPEN' && new Date(c.expires_at) > new Date());
+            }
+
+            // 3. Fallback to the first class in this section only if input was blank
+            if (!match && !currentTyped) {
+                match = sectionClasses[0];
+            }
 
             if (match) {
                 document.getElementById('classNameInput').value = match.name;
                 document.getElementById('lecturerNameInput').value = match.lecturer_name || "";
                 activeSessionId = match.current_session_id || null;
                 checkServerSessionStatus(match.id);
-            } else {
-                document.getElementById('classNameInput').value = "";
-                document.getElementById('lecturerNameInput').value = "";
-                activeSessionId = null;
-                document.getElementById('sessionTimer').style.display = 'none';
-                document.getElementById('stopBtn').style.display = 'none';
             }
         };
 
@@ -352,11 +394,14 @@
                 activeSessionId = data.session_id;
                 startCountdownDisplay(data.remaining_seconds);
             } else {
+                activeSessionId = null;
+                clearInterval(countdownTimer);
                 document.getElementById('sessionTimer').style.display = 'none';
                 document.getElementById('stopBtn').style.display = 'none';
             }
         }
 
+        // MANUALLY SELECT COURSE FROM HISTORY
         window.loadCourseFromHistory = () => {
             const n = document.getElementById('courseHistorySelector').value;
             if (!n) return;
@@ -367,7 +412,7 @@
             const section = document.getElementById('sectionInput').value.trim();
 
             const match = allSavedClasses.find(c => 
-                c.name === n && 
+                c.name.toLowerCase() === n.toLowerCase() && 
                 String(c.section).trim().toUpperCase() === section.toUpperCase() && 
                 String(c.level).trim() === level && 
                 String(c.department).trim().toLowerCase() === dept.toLowerCase()
@@ -376,6 +421,9 @@
             if (match) {
                 document.getElementById('lecturerNameInput').value = match.lecturer_name || "";
                 checkServerSessionStatus(match.id);
+            } else {
+                const cid = `${dept}_${level}_${n.replace(/\s+/g, '_')}_${section}`.toLowerCase();
+                checkServerSessionStatus(cid);
             }
             refresh();
         };
@@ -398,7 +446,6 @@
             refresh();
         };
 
-        // REFRESH & LOAD ATTENDANCE RECORDS
         window.refresh = async () => {
             const l = document.getElementById('levelInput').value;
             const d = document.getElementById('deptInput').value;
@@ -408,14 +455,13 @@
 
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             
-            // Build QR Code embedding classId
             const studentUrl = `https://ttu-attendance-portal.github.io/attendance-system/?class=${cid}`;
             document.getElementById('qrImage').src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(studentUrl)}`;
 
             if (!c) {
                 document.getElementById('mainTitle').innerText = `Section ${s} Attendance`;
                 document.getElementById('subTitle').innerText = `${d} | Level ${l} | Section ${s}`;
-                document.getElementById('list').innerHTML = "<tr><td colspan='4' style='text-align:center; padding:40px;'>Enter a course name to load records.</td></tr>";
+                document.getElementById('list').innerHTML = "<tr><td colspan='4' style='text-align:center; padding:40px;'>Enter or select a course to load records.</td></tr>";
                 document.getElementById('count').innerText = 0;
                 return;
             }
@@ -462,7 +508,7 @@
             if (window.lucide) lucide.createIcons();
         };
 
-        // --- GPS SYNC & SERVER SESSION CREATION ---
+        // SYNC GPS AND KEEP FOCUS ON THIS COURSE
         window.updateRoomGPS = () => {
             const l = document.getElementById('levelInput').value.trim();
             const d = document.getElementById('deptInput').value.trim();
@@ -471,7 +517,7 @@
             const lec = document.getElementById('lecturerNameInput').value.trim();
             const durationMins = parseInt(document.getElementById('durationInput').value) || 10;
 
-            if(!c || !lec) return alert("Fill course and lecturer details!");
+            if(!c || !lec) return alert("Fill in both Course Name and Lecturer Name!");
 
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             const btn = document.getElementById('gpsBtn'); 
@@ -479,7 +525,6 @@
             btn.disabled = true;
 
             navigator.geolocation.getCurrentPosition(async (p) => {
-                // Call atomic open session RPC
                 const { data: res, error } = await supabase.rpc('open_attendance_session', {
                     p_class_id: cid,
                     p_name: c,
@@ -503,9 +548,12 @@
                 activeSessionId = res.session_id;
                 startCountdownDisplay(durationMins * 60);
 
-                alert(`✅ Session OPEN for Section ${s} for exactly ${durationMins} minutes!`); 
+                alert(`✅ Session OPEN for ${c} (Sec ${s}) for ${durationMins} minutes!`); 
                 if(window.innerWidth < 1024) toggleSidebar(); 
-                await loadAllClassesFromDB(); 
+                
+                // RELOAD CLASSES WHILE LOCKING ONTO THIS EXACT COURSE
+                await loadAllClassesFromDB(c); 
+
                 btn.innerHTML = '<i data-lucide="map-pin"></i> Sync Room GPS & Open'; 
                 btn.disabled = false;
                 if (window.lucide) lucide.createIcons();
@@ -542,7 +590,6 @@
             }, 1000);
         }
 
-        // --- ATOMIC SESSION CLOSURE ENFORCED IN DATABASE ---
         window.endAttendanceEarly = async () => {
             const l = document.getElementById('levelInput').value.trim();
             const d = document.getElementById('deptInput').value.trim();
@@ -550,9 +597,9 @@
             const s = document.getElementById('sectionInput').value.trim();
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             
-            if (!confirm(`Are you sure you want to close attendance for Section ${s} immediately?`)) return;
+            if (!confirm(`Are you sure you want to close attendance for ${c} (Section ${s}) now?`)) return;
 
-            const { data, error } = await supabase.rpc('close_attendance_session', { p_class_id: cid });
+            const { error } = await supabase.rpc('close_attendance_session', { p_class_id: cid });
             
             if (error) {
                 alert("Error closing session: " + error.message);
@@ -563,7 +610,7 @@
             clearInterval(countdownTimer);
             document.getElementById('sessionTimer').style.display = 'none';
             document.getElementById('stopBtn').style.display = 'none';
-            alert(`✅ Session CLOSED on server. All student scans are now blocked.`);
+            alert(`✅ Session CLOSED on server.`);
             refresh();
         };
 
@@ -582,14 +629,12 @@
             ln.download = `TTU_${c}_Sec${s}_${currentMode}.csv`; ln.click();
         };
 
-        // Realtime Subscription
         supabase.channel('admin-attendance-sync')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, () => {
                 if(currentMode === 'daily') refresh();
             })
             .subscribe();
 
-        // 3-second background polling backup
         setInterval(() => {
             const adminOpen = document.getElementById('adminWrapper').style.display === 'block';
             const courseInput = document.getElementById('classNameInput').value.trim();
