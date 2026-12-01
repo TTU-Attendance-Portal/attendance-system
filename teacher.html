@@ -207,6 +207,7 @@
         </div>
     </div>
 
+    <!-- 3. JAVASCRIPT LOGIC -->
     <script>
         function togglePassView() {
             const passInput = document.getElementById('adminPass');
@@ -432,7 +433,7 @@
             refresh();
         };
 
-        // DYNAMIC ACCURATE QR CODE URL (Never points to the wrong address)
+        // FIXED: POINTS EXACTLY TO YOUR GITHUB PAGES ROOT (NO 404 ERROR)
         window.refresh = async () => {
             const l = document.getElementById('levelInput').value;
             const d = document.getElementById('deptInput').value;
@@ -442,11 +443,8 @@
 
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             
-            // Auto-detect where student.html is located dynamically
-            const currentPath = window.location.pathname;
-            const basePath = currentPath.substring(0, currentPath.lastIndexOf('/') + 1);
-            const studentUrl = `${window.location.origin}${basePath}student.html?class=${encodeURIComponent(cid)}`;
-            
+            // Clean GitHub Pages address matching your index.html
+            const studentUrl = `https://ttu-attendance-portal.github.io/attendance-system/?class=${encodeURIComponent(cid)}`;
             document.getElementById('qrImage').src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(studentUrl)}`;
 
             if (!c) {
