@@ -5,13 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Student Portal | TTU Attendance</title>
     
-    <!-- PWA / App Mode Meta Tags -->
-    <link rel="manifest" href="manifest.json">
-    <meta name="mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="theme-color" content="#004085">
-
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
     <style>
         :root { --ttu-blue: #004085; --ttu-gold: #ffc107; --bg: #f1f5f9; }
@@ -21,7 +14,7 @@
         .container { flex: 1; display: flex; justify-content: center; align-items: center; padding: 20px; }
         .card { background: white; padding: 2.5rem; border-radius: 1.5rem; box-shadow: 0 10px 25px rgba(0,0,0,0.05); width: 100%; max-width: 400px; box-sizing: border-box; text-align: center; }
         h2 { color: var(--ttu-blue); margin: 0 0 0.5rem; font-size: 1.3rem; }
-        p { color: #64748b; font-size: 0.85rem; margin-bottom: 2rem; }
+        p { color: #64748b; font-size: 0.85rem; margin-bottom: 1.5rem; }
         .form-group { margin-bottom: 1.2rem; text-align: left; }
         label { display: block; font-size: 0.7rem; font-weight: 700; color: #475569; text-transform: uppercase; margin-bottom: 0.5rem; }
         input { width: 100%; padding: 0.9rem; border: 1px solid #e2e8f0; border-radius: 0.7rem; box-sizing: border-box; font-size: 16px; transition: all 0.2s; }
@@ -40,6 +33,9 @@
         .footer { padding: 1.5rem; text-align: center; font-size: 0.7rem; color: #94a3b8; line-height: 1.5; }
 
         #timer-banner { background: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe; padding: 8px; border-radius: 8px; font-size: 0.8rem; font-weight: 700; margin-bottom: 1.2rem; display: none; }
+        .verified-card { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 14px; padding: 18px; margin-top: 15px; text-align: left; }
+        .verified-row { font-size: 0.85rem; margin-bottom: 6px; color: #334155; }
+        .verified-row strong { color: #0f172a; }
     </style>
 </head>
 <body>
@@ -50,28 +46,30 @@
     <div class="card" id="main-content">
         <div id="timer-banner">⏳ Time Remaining: <span id="time-left">--:--</span></div>
         <h2 id="class-title">Verifying Session...</h2>
-        <p>Enter your academic details to sign in.</p>
+        <p id="portal-sub">Enter your academic details to sign in.</p>
         
-        <div class="form-group">
-            <label>Full Student Name</label>
-            <input type="text" id="name" placeholder="eg. John Mensah" required>
-        </div>
+        <div id="form-body">
+            <div class="form-group">
+                <label>Full Student Name</label>
+                <input type="text" id="name" placeholder="eg. John Mensah" required>
+            </div>
 
-        <div class="form-group">
-            <label>Index Number</label>
-            <input 
-                type="text" 
-                id="index" 
-                placeholder="eg. DP/CEA/24/112" 
-                maxlength="13" 
-                autocomplete="off" 
-                required
-            >
-            <div id="index-error" class="error-msg">Invalid format. Must match eg. DP/CEA/24/112</div>
-        </div>
+            <div class="form-group">
+                <label>Index Number</label>
+                <input 
+                    type="text" 
+                    id="index" 
+                    placeholder="eg. DP/CEA/24/112" 
+                    maxlength="13" 
+                    autocomplete="off" 
+                    required
+                >
+                <div id="index-error" class="error-msg">Invalid format. Must match eg. DP/CEA/24/112</div>
+            </div>
 
-        <button id="submit-btn" class="btn-submit" onclick="submitAttendance()" disabled>Verifying Location...</button>
-        <div id="status-msg" class="error">⏳ Initializing Secure GPS...</div>
+            <button id="submit-btn" class="btn-submit" onclick="submitAttendance()" disabled>Verifying Location...</button>
+            <div id="status-msg" class="error">⏳ Initializing Secure GPS...</div>
+        </div>
     </div>
 </div>
 
@@ -145,29 +143,61 @@
     import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
     const supabase = createClient('https://tnscsgqogoqrwdohytki.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRuc2NzZ3FvZ29xcndkb2h5dGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2MTcwMjQsImV4cCI6MjA5NTE5MzAyNH0.Xy-QKWBrYXIMP7M_lBmW4SnUxlBpnbm_Poatd8W5Ph4');
 
+    // Case-insensitive clean classId lookup
     const params = new URLSearchParams(window.location.search);
-    const classId = params.get('class') || 'none';
+    const rawClass = params.get('class') || 'none';
+    const classId = rawClass.trim().toLowerCase();
 
     let currentSessionId = null;
     let roomLat = null, roomLng = null;
     let countdownInterval = null;
 
-    // Stable per-browser identifier for logging audit trail
-    function getDeviceToken() {
-        let token = localStorage.getItem('ttu_device_token');
-        if (!token) {
-            token = 'DEV_' + (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).substring(2) + Date.now().toString(36));
-            localStorage.setItem('ttu_device_token', token);
+    // HARDWARE FINGERPRINT (Survives cache clearing & in-app scanner browser closures)
+    function getHardwareSignature() {
+        let stored = localStorage.getItem('ttu_hw_token');
+        if (!stored) {
+            const match = document.cookie.match(/(?:^|; )ttu_hw_token=([^;]*)/);
+            if (match) stored = decodeURIComponent(match[1]);
         }
-        return token;
+        if (!stored) {
+            // Generate a persistent random token
+            stored = 'ID_' + (crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2) + Date.now().toString(36)));
+        }
+
+        try { localStorage.setItem('ttu_hw_token', stored); } catch(e) {}
+        try {
+            const exp = new Date(Date.now() + 365*24*60*60*1000).toUTCString();
+            document.cookie = `ttu_hw_token=${encodeURIComponent(stored)}; expires=${exp}; path=/; SameSite=Lax`;
+        } catch(e) {}
+
+        // Combine with physical screen attributes to prevent buddy punching
+        const screenTraits = `${screen.width}x${screen.height}x${screen.colorDepth}_${navigator.hardwareConcurrency || 4}`;
+        return (stored + '_' + screenTraits).substring(0, 140);
     }
-    const deviceId = getDeviceToken();
+    const deviceId = getHardwareSignature();
 
     function showClosedScreen(msg = "The attendance window for this session is closed.") {
         clearInterval(countdownInterval);
         document.getElementById('main-content').innerHTML = `
             <h2>⛔ Attendance Closed</h2>
-            <p>${msg}</p>
+            <p style="color:#dc2626; font-weight:600; margin-top:1rem;">${msg}</p>
+        `;
+    }
+
+    function showAlreadyMarkedScreen(studentName, indexNum, timeStr = "Recorded") {
+        clearInterval(countdownInterval);
+        document.getElementById('main-content').innerHTML = `
+            <h2>✅ Attendance Confirmed</h2>
+            <p style="color:#16a34a; font-weight:600; margin-bottom:1rem;">Attendance has already been marked on this device.</p>
+            <div class="verified-card">
+                <div class="verified-row"><strong>Student:</strong> ${studentName}</div>
+                <div class="verified-row"><strong>Index No:</strong> ${indexNum}</div>
+                <div class="verified-row"><strong>Status:</strong> Present (GPS Verified)</div>
+                <div class="verified-row"><strong>Time:</strong> ${timeStr}</div>
+            </div>
+            <p style="font-size:0.75rem; color:#94a3b8; margin-top:1.5rem;">
+                🔒 Multiple submissions on the same device are strictly prohibited.
+            </p>
         `;
     }
 
@@ -194,7 +224,7 @@
     }
 
     async function init() {
-        if (classId === 'none') {
+        if (classId === 'none' || !classId) {
             document.getElementById('main-content').innerHTML = `
                 <h2>❌ Invalid Link</h2>
                 <p>No class specified. Please scan the official lecturer QR code.</p>
@@ -202,14 +232,27 @@
             return;
         }
 
-        // Authoritative server-side session status check
-        const { data: session, error } = await supabase.rpc('get_active_session', { p_class_id: classId });
+        // 1. Check server status with case-insensitive matching
+        const { data: session, error } = await supabase.rpc('get_active_session', { 
+            p_class_id: classId,
+            p_device_id: deviceId
+        });
 
         if (error || !session || !session.success) {
             document.getElementById('class-title').innerText = "Class Not Found";
+            document.getElementById('portal-sub').innerText = "Please verify with the lecturer that this session has been opened.";
+            document.getElementById('form-body').style.display = 'none';
             return;
         }
 
+        // 2. CHECK IF THIS DEVICE ALREADY SUBMITTED
+        if (session.device_already_marked) {
+            const timeStr = session.marked_at ? new Date(session.marked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Today";
+            showAlreadyMarkedScreen(session.marked_student, session.marked_index, timeStr);
+            return;
+        }
+
+        // 3. CHECK IF ATTENDANCE TIME HAS EXPIRED
         if (!session.is_open || session.session_status !== 'OPEN' || session.remaining_seconds <= 0) {
             showClosedScreen("Attendance for this session is closed.");
             return;
@@ -222,7 +265,7 @@
         document.getElementById('class-title').innerText = session.name || "Attendance Sign-in";
         startServerCountdown(session.remaining_seconds);
 
-        // Real-time listener: If lecturer closes session, close student screen immediately
+        // Realtime listener: immediately locks if lecturer ends attendance
         supabase.channel(`session-sync-${classId}`)
             .on('postgres_changes', { 
                 event: 'UPDATE', 
@@ -248,7 +291,6 @@
 
         if (classId === 'none') return;
 
-        // If coordinates not ready from server yet, fetch once
         if (roomLat === null || roomLng === null) {
             const { data } = await supabase.from('classes').select('lat, lng').eq('id', classId).single();
             if (data) { roomLat = data.lat; roomLng = data.lng; }
@@ -289,7 +331,7 @@
         return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
     }
 
-    // ATOMIC SUBMISSION VIA RPC
+    // SUBMIT ATTENDANCE (PROTECTED BY POSTGRESQL TRIGGER)
     window.submitAttendance = async () => {
         const name = document.getElementById('name').value.trim();
         const index = document.getElementById('index').value.trim();
@@ -307,54 +349,39 @@
         btn.disabled = true;
         btn.innerText = "Verifying & Recording...";
 
-        try {
-            // Atomic database RPC call: Validates session, status, expiration, and uniqueness in 1 step
-            const { data: res, error } = await supabase.rpc('submit_attendance', {
-                p_class_id: classId,
-                p_session_id: currentSessionId,
-                p_student_name: name,
-                p_index_number: index,
-                p_device_id: deviceId,
-                p_lat: sLat,
-                p_lng: sLng
-            });
+        // Insert directly into attendance. The Postgres trigger will execute and validate everything!
+        const { error } = await supabase.from('attendance').insert([{
+            class_id: classId,
+            session_id: currentSessionId,
+            student: name,
+            index_number: index,
+            device_id: deviceId,
+            lat: sLat,
+            lng: sLng
+        }]);
 
-            if (error) {
-                btn.disabled = false;
-                btn.innerText = "Confirm Attendance";
-                return alert("Submission Error: " + error.message);
-            }
-
-            if (!res.success) {
-                btn.disabled = false;
-                btn.innerText = "Confirm Attendance";
-                
-                if (res.code === 'ALREADY_SIGNED') {
-                    return alert("You have already signed in for this session.");
-                } else if (res.code === 'SESSION_CLOSED' || res.code === 'SESSION_EXPIRED') {
-                    showClosedScreen(res.message);
-                    return alert(res.message);
-                } else {
-                    return alert(res.message);
-                }
-            }
-
-            // SUCCESSFUL RECORDING
-            clearInterval(countdownInterval);
-            document.getElementById('main-content').innerHTML = `
-                <h2>✅ Verified</h2>
-                <p style="color:#16a34a; font-weight:700;">Attendance recorded successfully!</p>
-                <div style="background:#f0fdf4; border:1px solid #bbf7d0; padding:15px; border-radius:12px; margin-top:15px; text-align:left;">
-                    <div style="font-size:0.85rem; margin-bottom:5px;"><b>Student:</b> ${name}</div>
-                    <div style="font-size:0.85rem; margin-bottom:5px;"><b>Index:</b> ${index}</div>
-                    <div style="font-size:0.85rem; color:#15803d;"><b>Status:</b> Present (GPS Verified)</div>
-                </div>
-            `;
-        } catch (err) {
+        if (error) {
             btn.disabled = false;
             btn.innerText = "Confirm Attendance";
-            alert("Unexpected error: " + err.message);
+            
+            // If the PostgreSQL trigger blocked the submission:
+            if (error.message.includes('already been marked on this device')) {
+                showAlreadyMarkedScreen(name, index, "Just Now");
+                return alert("❌ CHEATING DETECTED:\n\nAttendance has already been marked on this device for this session. You cannot sign in for another student.");
+            } else if (error.message.includes('already marked attendance')) {
+                return alert("This Index Number has already marked attendance for this session.");
+            } else if (error.message.includes('expired') || error.message.includes('closed')) {
+                showClosedScreen("The attendance window has ended.");
+                return alert("Attendance session has expired or is closed.");
+            } else {
+                return alert("Submission Error: " + error.message);
+            }
         }
+
+        // Attendance secured successfully
+        clearInterval(countdownInterval);
+        const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        showAlreadyMarkedScreen(name, index, timeNow);
     };
 </script>
 </body>
