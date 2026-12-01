@@ -5,10 +5,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Department Admin | TTU Mechanical Engineering</title>
     
-    <link rel="manifest" href="manifest.json">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://unpkg.com/lucide@latest"></script>
     
@@ -211,7 +207,6 @@
         </div>
     </div>
 
-    <!-- 3. JAVASCRIPT LOGIC -->
     <script>
         function togglePassView() {
             const passInput = document.getElementById('adminPass');
@@ -271,7 +266,6 @@
         document.getElementById('dateFilter').value = todayStr;
 
         window.contextChanged = () => { 
-            // Reset fields on level or department change
             document.getElementById('classNameInput').value = "";
             document.getElementById('lecturerNameInput').value = "";
             activeSessionId = null;
@@ -285,7 +279,6 @@
         };
 
         window.sectionChanged = () => {
-            // Reset fields on section change
             document.getElementById('classNameInput').value = "";
             document.getElementById('lecturerNameInput').value = "";
             activeSessionId = null;
@@ -298,7 +291,6 @@
             refresh(); 
         };
 
-        // LOAD CLASSES WITHOUT OVERWRITING THE CURRENT ACTIVE COURSE
         async function loadAllClassesFromDB(keepCourseName = null) {
             const { data } = await supabase.from('classes').select('*').order('name');
             if (data) { 
@@ -310,7 +302,6 @@
             }
         }
 
-        // Populates history and keeps the current course highlighted
         window.updateHistoryList = (targetCourse = null) => {
             const level = document.getElementById('levelInput').value.trim();
             const dept = document.getElementById('deptInput').value.trim();
@@ -340,7 +331,6 @@
             }
         };
 
-        // FIXED: NEVER OVERWRITES THE USER'S CURRENT COURSE
         window.autoLoadCurrentSection = (targetCourse = null) => {
             const level = document.getElementById('levelInput').value.trim();
             const dept = document.getElementById('deptInput').value.trim();
@@ -365,17 +355,14 @@
 
             let match = null;
 
-            // 1. If a course is already selected/typed, LOCK ONTO IT!
             if (currentTyped) {
                 match = sectionClasses.find(c => c.name.toLowerCase() === currentTyped.toLowerCase());
             }
 
-            // 2. If nothing selected, check if a class has an active OPEN session
             if (!match) {
                 match = sectionClasses.find(c => c.session_status === 'OPEN' && new Date(c.expires_at) > new Date());
             }
 
-            // 3. Fallback to the first class in this section only if input was blank
             if (!match && !currentTyped) {
                 match = sectionClasses[0];
             }
@@ -401,7 +388,6 @@
             }
         }
 
-        // MANUALLY SELECT COURSE FROM HISTORY
         window.loadCourseFromHistory = () => {
             const n = document.getElementById('courseHistorySelector').value;
             if (!n) return;
@@ -446,6 +432,7 @@
             refresh();
         };
 
+        // DYNAMIC ACCURATE QR CODE URL (Never points to the wrong address)
         window.refresh = async () => {
             const l = document.getElementById('levelInput').value;
             const d = document.getElementById('deptInput').value;
@@ -455,7 +442,11 @@
 
             const cid = `${d}_${l}_${c.replace(/\s+/g, '_')}_${s}`.toLowerCase();
             
-            const studentUrl = `https://ttu-attendance-portal.github.io/attendance-system/?class=${cid}`;
+            // Auto-detect where student.html is located dynamically
+            const currentPath = window.location.pathname;
+            const basePath = currentPath.substring(0, currentPath.lastIndexOf('/') + 1);
+            const studentUrl = `${window.location.origin}${basePath}student.html?class=${encodeURIComponent(cid)}`;
+            
             document.getElementById('qrImage').src = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(studentUrl)}`;
 
             if (!c) {
@@ -508,7 +499,6 @@
             if (window.lucide) lucide.createIcons();
         };
 
-        // SYNC GPS AND KEEP FOCUS ON THIS COURSE
         window.updateRoomGPS = () => {
             const l = document.getElementById('levelInput').value.trim();
             const d = document.getElementById('deptInput').value.trim();
@@ -551,7 +541,6 @@
                 alert(`✅ Session OPEN for ${c} (Sec ${s}) for ${durationMins} minutes!`); 
                 if(window.innerWidth < 1024) toggleSidebar(); 
                 
-                // RELOAD CLASSES WHILE LOCKING ONTO THIS EXACT COURSE
                 await loadAllClassesFromDB(c); 
 
                 btn.innerHTML = '<i data-lucide="map-pin"></i> Sync Room GPS & Open'; 
