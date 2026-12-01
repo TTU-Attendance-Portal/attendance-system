@@ -143,7 +143,6 @@
     import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm'
     const supabase = createClient('https://tnscsgqogoqrwdohytki.supabase.co', 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRuc2NzZ3FvZ29xcndkb2h5dGtpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk2MTcwMjQsImV4cCI6MjA5NTE5MzAyNH0.Xy-QKWBrYXIMP7M_lBmW4SnUxlBpnbm_Poatd8W5Ph4');
 
-    // Case-insensitive clean classId lookup
     const params = new URLSearchParams(window.location.search);
     const rawClass = params.get('class') || 'none';
     const classId = rawClass.trim().toLowerCase();
@@ -152,7 +151,7 @@
     let roomLat = null, roomLng = null;
     let countdownInterval = null;
 
-    // HARDWARE FINGERPRINT (Survives cache clearing & in-app scanner browser closures)
+    // HARDWARE FINGERPRINT
     function getHardwareSignature() {
         let stored = localStorage.getItem('ttu_hw_token');
         if (!stored) {
@@ -160,7 +159,6 @@
             if (match) stored = decodeURIComponent(match[1]);
         }
         if (!stored) {
-            // Generate a persistent random token
             stored = 'ID_' + (crypto.randomUUID ? crypto.randomUUID() : (Math.random().toString(36).substring(2) + Date.now().toString(36)));
         }
 
@@ -170,7 +168,6 @@
             document.cookie = `ttu_hw_token=${encodeURIComponent(stored)}; expires=${exp}; path=/; SameSite=Lax`;
         } catch(e) {}
 
-        // Combine with physical screen attributes to prevent buddy punching
         const screenTraits = `${screen.width}x${screen.height}x${screen.colorDepth}_${navigator.hardwareConcurrency || 4}`;
         return (stored + '_' + screenTraits).substring(0, 140);
     }
@@ -232,7 +229,6 @@
             return;
         }
 
-        // 1. Check server status with case-insensitive matching
         const { data: session, error } = await supabase.rpc('get_active_session', { 
             p_class_id: classId,
             p_device_id: deviceId
@@ -245,14 +241,14 @@
             return;
         }
 
-        // 2. CHECK IF THIS DEVICE ALREADY SUBMITTED
+        // Check if this phone already submitted for this session
         if (session.device_already_marked) {
             const timeStr = session.marked_at ? new Date(session.marked_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : "Today";
             showAlreadyMarkedScreen(session.marked_student, session.marked_index, timeStr);
             return;
         }
 
-        // 3. CHECK IF ATTENDANCE TIME HAS EXPIRED
+        // Check if attendance is closed or expired
         if (!session.is_open || session.session_status !== 'OPEN' || session.remaining_seconds <= 0) {
             showClosedScreen("Attendance for this session is closed.");
             return;
@@ -364,7 +360,6 @@
             btn.disabled = false;
             btn.innerText = "Confirm Attendance";
             
-            // If the PostgreSQL trigger blocked the submission:
             if (error.message.includes('already been marked on this device')) {
                 showAlreadyMarkedScreen(name, index, "Just Now");
                 return alert("❌ CHEATING DETECTED:\n\nAttendance has already been marked on this device for this session. You cannot sign in for another student.");
@@ -378,7 +373,6 @@
             }
         }
 
-        // Attendance secured successfully
         clearInterval(countdownInterval);
         const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         showAlreadyMarkedScreen(name, index, timeNow);
